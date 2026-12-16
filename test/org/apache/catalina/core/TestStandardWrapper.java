@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.Servlet;
 import jakarta.servlet.ServletContainerInitializer;
 import jakarta.servlet.ServletContext;
@@ -364,6 +365,74 @@ public class TestStandardWrapper extends TomcatBaseTest {
         Assert.assertEquals("true", bc.toString());
     }
 
+    @Test
+    public void testSecurityRoleRefForwardSourceRefNotUsed() throws Exception {
+        doTestSecurityRoleRefRequestDispatcher(false, true, false, "false");
+    }
+
+    @Test
+    public void testSecurityRoleRefIncludeSourceRefNotUsed() throws Exception {
+        doTestSecurityRoleRefRequestDispatcher(true, true, false, "false");
+    }
+
+    @Test
+    public void testSecurityRoleRefForwardTargetRefUsed() throws Exception {
+        doTestSecurityRoleRefRequestDispatcher(false, false, true, "true");
+    }
+
+    @Test
+    public void testSecurityRoleRefIncludeTargetRefUsed() throws Exception {
+        doTestSecurityRoleRefRequestDispatcher(true, false, true, "true");
+    }
+
+    /*
+     * isUserInRole() called by the target of a RequestDispatcher must use the security-role-ref mappings of the
+     * target Servlet, not those of the Servlet that the original request was mapped to.
+     */
+    private void doTestSecurityRoleRefRequestDispatcher(boolean include, boolean sourceRoleRef, boolean targetRoleRef,
+            String expected) throws Exception {
+        // Setup Tomcat instance
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Wrapper sourceWrapper = Tomcat.addServlet(ctx, "source", new RoleRefDispatchServlet(include));
+        if (sourceRoleRef) {
+            sourceWrapper.addSecurityReference("otherRole", "testRole");
+        }
+        ctx.addServletMappingDecoded("/source", "source");
+
+        Wrapper targetWrapper = Tomcat.addServlet(ctx, "roleRef", RoleRefServlet.class.getName());
+        if (targetRoleRef) {
+            targetWrapper.addSecurityReference("otherRole", "testRole");
+        }
+        ctx.addServletMappingDecoded("/roleRef", "roleRef");
+
+        TesterMapRealm realm = new TesterMapRealm();
+        realm.addUser("testUser", "testPwd");
+        realm.addUserRole("testUser", "testRole");
+        ctx.setRealm(realm);
+
+        ctx.setLoginConfig(new LoginConfig("BASIC", null, null, null));
+        ctx.getPipeline().addValve(new BasicAuthenticator());
+        // Authenticate the unconstrained requests
+        ctx.setPreemptiveAuthentication(true);
+
+        tomcat.start();
+
+        Map<String,List<String>> reqHeaders = new HashMap<>();
+        List<String> authHeaders = new ArrayList<>();
+        // testUser, testPwd
+        authHeaders.add("Basic dGVzdFVzZXI6dGVzdFB3ZA==");
+        reqHeaders.put("Authorization", authHeaders);
+
+        ByteChunk bc = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/source", bc, reqHeaders, null);
+        Assert.assertEquals(200, rc);
+        Assert.assertEquals(expected, bc.toString());
+    }
+
     private void doTestSecurityAnnotationsAddServlet(boolean useCreateServlet) throws Exception {
 
         // Setup Tomcat instance
@@ -512,6 +581,26 @@ public class TestStandardWrapper extends TomcatBaseTest {
         protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
             resp.setContentType("text/plain");
             resp.getWriter().print(req.isUserInRole("otherRole"));
+        }
+    }
+
+    public static class RoleRefDispatchServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        private final boolean include;
+
+        public RoleRefDispatchServlet(boolean include) {
+            this.include = include;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            RequestDispatcher rd = req.getRequestDispatcher("/roleRef");
+            if (include) {
+                rd.include(req, resp);
+            } else {
+                rd.forward(req, resp);
+            }
         }
     }
 
