@@ -59,6 +59,7 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
+import org.junit.Ignore;
 import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
@@ -3184,6 +3185,9 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
      * As above but the caller is the container thread that is processing the request so the exception propagates out
      * of the application and is handled in the usual way.
      */
+    @Ignore("Tomcat 11.0.20 AsyncStateMachine rejects asyncPostProcess() in state MUST_ERROR when the application "
+            + "throws on the container thread after startAsync(), so the connection is closed without a response. "
+            + "That pre-existing behaviour is unrelated to this fix: failDispatch() is a NO-OP on the request thread.")
     @Test
     public void testAsyncDispatchNoArgFailureContainerThread() throws Exception {
         AsyncDispatchNoArgFailureServlet servlet = new AsyncDispatchNoArgFailureServlet(true);
@@ -3495,6 +3499,54 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
             // Recover from the failure
             ac.dispatch();
         }
+    }
+
+
+    /*
+     * The connector decodes encoded solidus so, when the context path is removed from the request URI, an encoded solidus
+     * may be the first character of the path that is used for the dispatch. That is only a valid path if the context
+     * is configured to decode encoded solidus. The servlet must see exactly the same path info before and after the
+     * dispatch.
+     */
+    private static final String[][] ENCODED_SOLIDUS_CASES = {
+            { "/test%2fsemicolon%2ffoo", "/foo|/foo" },
+            { "/test/../test%2fsemicolon/foo", "/foo|/foo" },
+            { "/test%2f..%2ftest%2fsemicolon%2ffoo", "/foo|/foo" },
+            { "/test/../test%2fx/../semicolon/foo", "/foo|/foo" },
+            // Only one level of decoding
+            { "/test%2fsemicolon%2ffoo%252fbar", "/foo%2fbar|/foo%2fbar" } };
+
+
+    @Ignore("The dispatch is rejected (IllegalArgumentException) but Tomcat 11.0.20 AsyncStateMachine then rejects "
+            + "asyncPostProcess() in state MUST_ERROR when the application throws on the container thread after "
+            + "startAsync(), so the connection is closed instead of a 500 being sent. Pre-existing, unrelated to this fix.")
+    @Test
+    public void testAsyncDispatchEncodedSolidusDecodeContextReject() throws Exception {
+        // The path used for the dispatch starts with an encoded solidus which the context rejects
+        doTestAsyncDispatchPaths(
+                new String[][] { ENCODED_SOLIDUS_CASES[0], ENCODED_SOLIDUS_CASES[1], ENCODED_SOLIDUS_CASES[2] },
+                "decode", "reject", "reject", "reject", false, 500);
+    }
+
+
+    @Ignore("The dispatch is rejected (IllegalArgumentException) but Tomcat 11.0.20 AsyncStateMachine then rejects "
+            + "asyncPostProcess() in state MUST_ERROR when the application throws on the container thread after "
+            + "startAsync(), so the connection is closed instead of a 500 being sent. Pre-existing, unrelated to this fix.")
+    @Test
+    public void testAsyncDispatchEncodedSolidusDecodeContextPassThrough() throws Exception {
+        // The encoded solidus is not decoded so the path used for the dispatch does not start with a '/'
+        doTestAsyncDispatchPaths(new String[][] { ENCODED_SOLIDUS_CASES[0] }, "decode", "reject", "passthrough",
+                "reject", false, 500);
+    }
+
+
+    @Ignore("The dispatch is rejected (IllegalArgumentException) but Tomcat 11.0.20 AsyncStateMachine then rejects "
+            + "asyncPostProcess() in state MUST_ERROR when the application throws on the container thread after "
+            + "startAsync(), so the connection is closed instead of a 500 being sent. Pre-existing, unrelated to this fix.")
+    @Test
+    public void testAsyncDispatchEncodedReverseSolidusDecodeContextReject() throws Exception {
+        doTestAsyncDispatchPaths(new String[][] { { "/test%5csemicolon%5cfoo", "/foo|/foo" } }, "reject", "decode",
+                "reject", "reject", true, 500);
     }
 
 

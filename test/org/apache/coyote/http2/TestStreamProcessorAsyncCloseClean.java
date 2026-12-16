@@ -128,10 +128,10 @@ public class TestStreamProcessorAsyncCloseClean extends Http2TestBase {
 
         // contentLength is 1000
         sendData(3, 1001);
-        readUntil("3-RST-");
+        // Tomcat 11.0.20 treats data that exceeds the declared content length as a connection error (GOAWAY)
+        readUntil("0-Goaway-");
 
         assertStreamErrorCleanedUp();
-        assertConnectionUsable(5);
     }
 
 

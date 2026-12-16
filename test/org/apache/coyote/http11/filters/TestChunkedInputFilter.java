@@ -666,7 +666,7 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
         AvailableBodyServlet servlet = new AvailableBodyServlet(callAvailable);
         Tomcat.addServlet(ctx, "servlet", servlet);
-        ctx.addServletMapping("/", "servlet");
+        ctx.addServletMappingDecoded("/", "servlet");
 
         tomcat.start();
 
